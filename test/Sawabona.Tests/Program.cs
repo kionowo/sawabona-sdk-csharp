@@ -289,7 +289,7 @@ JsonObject SeedToken(string token, params string[] features) => new JsonObject
 
 // --- plan vs tier: two different facts, on every path ---
 // Sawabona stores both on the plan row: `slug` identifies the PRODUCT's plan
-// ("kk_harmony"), `tier` is the commercial level ("tier2") that every product
+// ("acme_harmony"), `tier` is the commercial level ("tier2") that every product
 // shares at that rank — widget_harmony, litatoli_harmony and pimatika_harmony
 // are all tier2. A consumer keyed by slug cannot work from the level alone: it
 // sees "tier2" and cannot tell which product's plan the licence holds.
@@ -300,12 +300,12 @@ JsonObject SeedToken(string token, params string[] features) => new JsonObject
 // replaces.
 {
     var v = new Validation(true, "success", "t", Array.Empty<string>(), "online",
-        "kk_harmony", "tier2", "Kumbukumbu HARMONY", -1, -1);
-    Check(v.Plan == "kk_harmony" && v.Tier == "tier2", "plan/tier: carried independently");
+        "acme_harmony", "tier2", "Acme HARMONY", -1, -1);
+    Check(v.Plan == "acme_harmony" && v.Tier == "tier2", "plan/tier: carried independently");
     Check(v.Plan != v.Tier, "plan/tier: collapsing the two loses the product dimension");
 
     var u = new Validation(true, "success", "t", Array.Empty<string>(), "online",
-        "kk_harmony", null, "Kumbukumbu HARMONY", -1, -1);
+        "acme_harmony", null, "Acme HARMONY", -1, -1);
     Check(u.Tier is null, "plan/tier: an absent tier is null (unknown), not inferred");
 
     // Guard against wiring some paths and forgetting others.
