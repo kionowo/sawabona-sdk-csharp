@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Apache-2.0, like every Sawabona SDK: this ships inside the
+         customer's own product, so it cannot carry the engine's BUSL. -->
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Sawabona</AssemblyName>
+    <RootNamespace>Sawabona</RootNamespace>
+    <Description>Sawabona licensing SDK — binds the shared proof kernel via P/Invoke.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Verify-only Ed25519 for the signed entitlement envelope. .NET's BCL
+         has no Ed25519; BouncyCastle is the established, audited choice. -->
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
+  </ItemGroup>
+
+</Project>

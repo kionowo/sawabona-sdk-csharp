@@ -1,0 +1,15 @@
+Sawabona C# SDK
+Copyright 2026 Maixent KIONGHAT OWON (trading as Kionowo)
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+This SDK is deliberately licensed apart from the Sawabona engine, which is under
+the Business Source License 1.1. It is the part that runs on the machine whose
+software is being restricted: it ships inside every client. A party subject to a
+restriction must be able to read what enforces it, and an independent
+implementation of the proof protocol must be writable from this SDK and the
+proof kernel alone, without reference to the engine's licence.
+
+It binds the `sawabona-proof` kernel through the C ABI. That kernel is
+Apache-2.0 and carries its own NOTICE. A build of this SDK that ships the kernel
+redistributes it, and that notice then travels with this one.
