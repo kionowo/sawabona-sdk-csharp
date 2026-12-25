@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Built by scripts/consumer-smoke.sh against a local .nupkg; not part of
+       the SDK. No RuntimeIdentifier: a portable app, as most consumers build. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <SawabonaSdkVersion Condition="'$(SawabonaSdkVersion)' == ''">0.1.0</SawabonaSdkVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Sawabona.Sdk" Version="[$(SawabonaSdkVersion)]" />
+  </ItemGroup>
+
+</Project>

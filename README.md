@@ -10,33 +10,48 @@ are from the base class library, with **one NuGet dependency**:
 `BouncyCastle.Cryptography` (2.4.0), which verifies the Ed25519 signature on the
 entitlement envelope — .NET has no built-in Ed25519. Licence: Apache-2.0.
 
-## Requirements
+## Installation
 
-- .NET 8 SDK.
-- A Rust toolchain (`cargo`): `make` builds the kernel's C ABI with it.
-- `libsawabona_proof_ffi` built from the `sawabona` repository and discoverable at
-  run time (alongside the app, or on `LD_LIBRARY_PATH` / `PATH`).
+```sh
+dotnet add package Sawabona.Sdk
+```
 
-## Getting the source
+**.NET:** 8 or later (the package targets `net8.0`).
 
-It is not on NuGet or any other package registry. The SDK binds the proof
-kernel, which is built from the engine's repository, so the two are checked
-out side by side — the Makefile looks
-for the engine at `../sawabona`:
+**Platforms:** the proof kernel ships inside the package, prebuilt, for Linux
+x64 and arm64 (glibc 2.28 or later; not musl/Alpine), macOS x64 (10.12 or
+later) and arm64 (11.0 or later), and Windows x64. .NET loads the right one
+from the package's `runtimes/<rid>/native/` at run time: there is nothing to
+build, install or put on a library path. A publish for one runtime
+(`dotnet publish -r linux-x64`) keeps only that runtime's library. On any
+other platform `Validate()` cannot load the kernel; `Offline` and
+`BillingClient` do not need it.
+
+**Dependency:** `BouncyCastle.Cryptography` (Ed25519 verification).
+
+**Licence:** Apache-2.0. The kernel is Apache-2.0 too; its NOTICE is
+reproduced in this package's NOTICE.
+
+### From a checkout
+
+For contributors. The tests read the engine's conformance vectors and
+Known-Answer Tests from a `sawabona` checkout beside this one, and `make test`
+builds the kernel's C ABI from it with a Rust toolchain (`cargo`):
 
 ```sh
 git clone https://github.com/kionowo/sawabona.git
 git clone https://github.com/kionowo/sawabona-sdk-csharp.git
 cd sawabona-sdk-csharp
+make test
 ```
 
-Cloned alone, `make` stops at `cd: can't cd to ../sawabona`. With the engine elsewhere, pass `SAWABONA_FFI_DIR=/path/to/sawabona` to `make`.
-
-## Build & test
-
-```sh
-make test     # builds the kernel C ABI, then `dotnet run` the KAT + offline checks
-```
+With the engine elsewhere, pass `SAWABONA_FFI_DIR=/path/to/sawabona` to
+`make`. `make test-released` runs the same suite against the released kernel
+instead (Linux x86_64, no Rust). `make pack` downloads the kernel for the five
+platforms from the engine's `sawabona-proof-ffi-v0.1.0` release, checks it
+against the pinned `native/sawabona-proof-ffi-0.1.0.SHA256SUMS`, and writes
+the package to `dist/`; `make smoke` builds a fresh project against that
+package and runs the kernel from it.
 
 ## Usage
 
@@ -329,6 +344,12 @@ even that is refused when `SAWABONA_ENVIRONMENT` is `production`, `prod` or
 `IHttpClientFactory`) is not disposed by the billing client; give it a handler
 with `AllowAutoRedirect = false`, as the default one has. `make test-billing`
 runs the tests on their own.
+
+## Related SDKs
+
+Nine languages share the same kernel and surface; the list is in the engine's
+[SDK index](https://docs.sawabona.dev/SDKS/). The Python, Rust, TypeScript and
+.NET SDKs are on PyPI, crates.io, npm and NuGet.
 
 ## License
 

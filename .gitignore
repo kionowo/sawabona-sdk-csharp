@@ -1,2 +1,8 @@
 bin/
 obj/
+# Fetched by scripts/fetch-natives.sh from the sawabona-proof-ffi release;
+# only the SHA256SUMS pin in native/ is committed.
+native/runtimes/
+native/.cache/
+# dotnet pack output
+dist/

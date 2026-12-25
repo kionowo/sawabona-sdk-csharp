@@ -25,7 +25,7 @@ export DOTNET_CLI_TELEMETRY_OPTOUT := 1
 # fallback does not reach them; CI sets this, and so does a local run now.
 export SAWABONA_VECTORS ?= $(abspath ../sawabona/tests/conformance/sawabona-sdk/vectors.json)
 
-.PHONY: ffi build test test-conformance test-offline test-billing clean
+.PHONY: ffi build test test-conformance test-offline test-billing test-released natives pack smoke clean
 ffi:
 	cd $(SAWABONA_FFI_DIR) && CARGO_TARGET_DIR=$(FFI_TARGET) cargo build --release -p sawabona-proof-ffi
 
@@ -50,5 +50,25 @@ test: ffi
 	LD_LIBRARY_PATH=$(FFI_LIBDIR):$$LD_LIBRARY_PATH \
 	    $(DOTNET) run --project test/Sawabona.Tests -c Release
 
+# The same suite against the released kernel (sawabona-proof-ffi on GitHub,
+# checked against the pinned SHA256SUMS) instead of a cargo build: no Rust
+# toolchain, and the bytes the NuGet package ships. Linux x86_64. CI runs this.
+test-released:
+	bash scripts/fetch-natives.sh linux-x64
+	LD_LIBRARY_PATH=$(CURDIR)/native/runtimes/linux-x64/native:$$LD_LIBRARY_PATH \
+	    $(DOTNET) run --project test/Sawabona.Tests -c Release
+
+# The kernel for every runtime the package carries, into native/runtimes/.
+natives:
+	bash scripts/fetch-natives.sh
+
+# Sawabona.Sdk.<version>.nupkg and .snupkg, into dist/.
+pack: natives
+	$(DOTNET) pack src/Sawabona/Sawabona.csproj -c Release -o dist
+
+# A fresh project that references dist/'s package and runs the kernel from it.
+smoke: pack
+	bash scripts/consumer-smoke.sh dist
+
 clean:
-	rm -rf src/Sawabona/bin src/Sawabona/obj test/Sawabona.Tests/bin test/Sawabona.Tests/obj
+	rm -rf src/Sawabona/bin src/Sawabona/obj test/Sawabona.Tests/bin test/Sawabona.Tests/obj dist

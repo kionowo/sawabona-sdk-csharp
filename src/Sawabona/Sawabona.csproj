@@ -1,15 +1,46 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- Apache-2.0, like every Sawabona SDK: this ships inside the
-         customer's own product, so it cannot carry the engine's BUSL. -->
-    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <!-- net8.0 only: the code uses System.Collections.Frozen and `required`
+         members, both .NET 8. A net8.0 library also serves .NET 9 and 10. -->
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>Sawabona</AssemblyName>
     <RootNamespace>Sawabona</RootNamespace>
-    <Description>Sawabona licensing SDK — binds the shared proof kernel via P/Invoke.</Description>
+  </PropertyGroup>
+
+  <!-- NuGet package. The tag v<Version> releases it (.github/workflows/nuget-publish.yml
+       checks that they agree and that docs/RELEASE-NOTES-<Version>.md exists). -->
+  <PropertyGroup>
+    <PackageId>Sawabona.Sdk</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>Kionowo</Authors>
+    <Company>Kionowo</Company>
+    <Copyright>Copyright 2026 Maixent KIONGHAT OWON (trading as Kionowo)</Copyright>
+    <Description>Client SDK for the Sawabona licensing engine: validate a licence over HTTPS, verify the signed Ed25519 entitlement, gate features, track usage with an offline buffer, read offline licence tokens, and manage subscriptions from your server. The geometric proof is computed by the shared sawabona-proof kernel, whose native libraries ship in the package for Linux (x64, arm64, glibc 2.28+), macOS (x64, arm64) and Windows (x64).</Description>
+    <!-- Apache-2.0, like every Sawabona SDK: this ships inside the
+         customer's own product, so it cannot carry the engine's BUSL. -->
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageProjectUrl>https://docs.sawabona.dev/SDKS/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/kionowo/sawabona-sdk-csharp</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>sawabona;licensing;license;license-key;entitlement;feature-flags;usage-metering;offline-license;ed25519</PackageTags>
+    <PackageReleaseNotes>https://github.com/kionowo/sawabona-sdk-csharp/blob/v$(Version)/docs/RELEASE-NOTES-$(Version).md</PackageReleaseNotes>
+
+    <!-- Reproducible output, and a symbols package (.snupkg) beside the .nupkg.
+         SourceLink for GitHub comes with the .NET 8 SDK; it needs the git
+         checkout, which CI has. ContinuousIntegrationBuild maps source paths
+         to /_/ and is set in CI only, and only in this project: the tests
+         locate the repository through [CallerFilePath]. -->
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <DebugType>portable</DebugType>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,5 +48,37 @@
          has no Ed25519; BouncyCastle is the established, audited choice. -->
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
   </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="../../LICENSE" Pack="true" PackagePath="\" Visible="false" />
+    <!-- Ends with the kernel's NOTICE: the package redistributes the kernel. -->
+    <None Include="../../NOTICE" Pack="true" PackagePath="\" Visible="false" />
+  </ItemGroup>
+
+  <!-- The proof kernel's C ABI, prebuilt, one library per runtime. Fetched from
+       the kionowo/sawabona release sawabona-proof-ffi-v0.1.0 and checked
+       against its pinned SHA256SUMS by scripts/fetch-natives.sh, which writes
+       them to native/runtimes/ (not committed). .NET resolves
+       [DllImport("sawabona_proof_ffi")] from runtimes/<rid>/native/ through
+       the consuming app's deps.json. -->
+  <PropertyGroup>
+    <SawabonaNativeDir>$(MSBuildThisFileDirectory)../../native/runtimes/</SawabonaNativeDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <SawabonaNative Include="$(SawabonaNativeDir)linux-x64/native/libsawabona_proof_ffi.so" Rid="linux-x64" />
+    <SawabonaNative Include="$(SawabonaNativeDir)linux-arm64/native/libsawabona_proof_ffi.so" Rid="linux-arm64" />
+    <SawabonaNative Include="$(SawabonaNativeDir)osx-x64/native/libsawabona_proof_ffi.dylib" Rid="osx-x64" />
+    <SawabonaNative Include="$(SawabonaNativeDir)osx-arm64/native/libsawabona_proof_ffi.dylib" Rid="osx-arm64" />
+    <SawabonaNative Include="$(SawabonaNativeDir)win-x64/native/sawabona_proof_ffi.dll" Rid="win-x64" />
+    <None Include="@(SawabonaNative)" Pack="true" PackagePath="runtimes/%(Rid)/native/" Visible="false" />
+  </ItemGroup>
+
+  <!-- A package without every kernel would install and then fail at the first
+       Validate() on the missing platform: refuse to pack instead. -->
+  <Target Name="SawabonaRequireNatives" BeforeTargets="GenerateNuspec;_GetPackageFiles">
+    <Error Condition="!Exists('%(SawabonaNative.FullPath)')"
+           Text="The proof kernel for %(SawabonaNative.Rid) is missing (%(SawabonaNative.FullPath)). Run scripts/fetch-natives.sh first (or `make pack`)." />
+  </Target>
 
 </Project>

@@ -1,0 +1,280 @@
+name: NuGet publish
+
+# Tag-triggered. Checks that the tag, the .csproj Version and the release notes
+# agree, runs the SDK's tests, packs Sawabona.Sdk once with the proof kernel
+# for five runtimes, installs that package into a fresh project on each of
+# those runtimes and runs the kernel from it, then publishes exactly that
+# package to nuget.org and creates the GitHub release with the version's notes.
+#
+# Dispatched by hand it defaults to a dry run: everything up to the consumer
+# smoke tests, nothing published. Publishing also needs the `release`
+# environment, which deploys only from tags v* and waits for its required
+# reviewer, so a dispatch with dry_run off works from a tag only.
+#
+# The proof kernel is NOT built here. The package carries the prebuilt C ABI
+# of the engine repository's release sawabona-proof-ffi-v0.1.0, downloaded by
+# scripts/fetch-natives.sh and checked against the SHA256SUMS committed in
+# native/: a release asset changed after it was pinned fails the pack.
+#
+# nuget.org trusted publishing: a policy owned by Kionowo names this
+# repository (kionowo/sawabona-sdk-csharp), this workflow file
+# (nuget-publish.yml) and the environment `release`. The publish job trades
+# its OIDC token for an API key that lives about an hour; no NuGet key is
+# stored anywhere.
+#
+# The engine repository is read for test inputs only, sparse: its conformance
+# vectors and its Known-Answer Tests.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build, test, pack and smoke-test the package; publish nothing'
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # A push of a tag publishes; a dispatch publishes only with dry_run off.
+  PUBLISH: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  # Before anything is built: the tag names a version, that version is the
+  # one src/Sawabona/Sawabona.csproj declares, and docs/RELEASE-NOTES-<version>.md
+  # exists. Either mismatch fails here, in seconds, and nothing is published.
+  notes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.notes.outputs.version }}
+      path: ${{ steps.notes.outputs.path }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The version's own release notes
+        id: notes
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          declared=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Sawabona/Sawabona.csproj)
+          [ "$(wc -l <<<"$declared")" = 1 ] && [ -n "$declared" ] || {
+            echo "::error::src/Sawabona/Sawabona.csproj must declare exactly one <Version>"; exit 1; }
+          if [ "$REF_TYPE" = tag ]; then
+            [ "$REF_NAME" = "v$declared" ] || {
+              echo "::error::tag $REF_NAME, but Sawabona.csproj declares version $declared"; exit 1; }
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::publishing needs a tag v$declared; dispatch from the tag, or keep dry_run on"; exit 1
+          fi
+          path="docs/RELEASE-NOTES-$declared.md"
+          [ -s "$path" ] || {
+            echo "::error::$path is missing or empty: write the release notes for $declared before tagging"; exit 1; }
+          echo "version=$declared" >> "$GITHUB_OUTPUT"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+          echo "version $declared, notes $path, publish=$PUBLISH"
+
+  # The repository's own suite, against the released Linux x86_64 kernel (the
+  # bytes the package ships) rather than a cargo build.
+  test:
+    needs: notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The layout the tests expect: ../sawabona beside this repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: sawabona-sdk-csharp
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: kionowo/sawabona
+          ref: main
+          path: sawabona
+          persist-credentials: false
+          sparse-checkout: |
+            docs/security
+            tests/conformance/sawabona-sdk
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build and test
+        working-directory: sawabona-sdk-csharp
+        run: make test-released
+
+  # One package, packed once. Every runtime's kernel is checked against the
+  # pinned checksums before it is packed, and against the package after.
+  pack:
+    needs: [notes, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: The proof kernel, from sawabona-proof-ffi's release
+        run: bash scripts/fetch-natives.sh
+
+      - name: Pack
+        env:
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/pkg"
+          dotnet pack src/Sawabona/Sawabona.csproj -c Release -o "$out"
+          nupkg="$out/Sawabona.Sdk.$VERSION.nupkg"
+          [ -f "$nupkg" ] && [ -f "$out/Sawabona.Sdk.$VERSION.snupkg" ] || {
+            echo "::error::expected Sawabona.Sdk.$VERSION.nupkg and .snupkg"; ls -la "$out"; exit 1; }
+          contents=$(unzip -Z1 "$nupkg")
+          echo "$contents"
+          for f in Sawabona.Sdk.nuspec lib/net8.0/Sawabona.dll README.md LICENSE NOTICE \
+                   runtimes/linux-x64/native/libsawabona_proof_ffi.so \
+                   runtimes/linux-arm64/native/libsawabona_proof_ffi.so \
+                   runtimes/osx-x64/native/libsawabona_proof_ffi.dylib \
+                   runtimes/osx-arm64/native/libsawabona_proof_ffi.dylib \
+                   runtimes/win-x64/native/sawabona_proof_ffi.dll; do
+            grep -qx "$f" <<<"$contents" || { echo "::error::$f is not in the package"; exit 1; }
+          done
+          # The kernels packed are the ones fetched and verified.
+          while IFS= read -r f; do
+            packed=$(unzip -p "$nupkg" "$f" | sha256sum | cut -d' ' -f1)
+            fetched=$(sha256sum "native/$f" | cut -d' ' -f1)
+            [ "$packed" = "$fetched" ] || { echo "::error::$f in the package is not the fetched kernel"; exit 1; }
+            echo "$f $packed"
+          done < <(grep '^runtimes/' <<<"$contents")
+          [ "$(grep -c '^runtimes/' <<<"$contents")" = 5 ] || {
+            echo "::error::the package must carry exactly five kernels"; exit 1; }
+          unzip -p "$nupkg" Sawabona.Sdk.nuspec | grep -q "<version>$VERSION</version>" || {
+            echo "::error::the nuspec does not carry version $VERSION"; exit 1; }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nupkg
+          path: |
+            ${{ runner.temp }}/pkg/*.nupkg
+            ${{ runner.temp }}/pkg/*.snupkg
+          if-no-files-found: error
+          retention-days: 30
+
+  # The packed file, installed into a fresh project on each runtime the package
+  # carries a kernel for, with the SDK's plain DllImport and no library path.
+  smoke:
+    needs: [notes, pack]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nupkg
+          path: ${{ runner.temp }}/pkg
+
+      - name: Consumer smoke test
+        shell: bash
+        env:
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: bash scripts/consumer-smoke.sh "$RUNNER_TEMP/pkg" "$VERSION"
+
+  publish:
+    needs: [notes, smoke]
+    if: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nupkg
+          path: pkg
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: The package is this version
+        env:
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: |
+          set -euo pipefail
+          ls -la pkg
+          [ -f "pkg/Sawabona.Sdk.$VERSION.nupkg" ] || { echo "::error::no Sawabona.Sdk.$VERSION.nupkg"; exit 1; }
+
+      - name: Short-lived NuGet key
+        id: nuget
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: kionowo
+
+      # The package first, without its symbols: `dotnet nuget push` would push
+      # the .snupkg beside it, and a refused symbols push must not fail a job
+      # whose package is already out (it would also skip the GitHub release).
+      - name: Push the package
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: dotnet nuget push "pkg/Sawabona.Sdk.$VERSION.nupkg" --no-symbols --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+
+      - name: Symbols (best effort)
+        continue-on-error: true
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+          VERSION: ${{ needs.notes.outputs.version }}
+        run: dotnet nuget push "pkg/Sawabona.Sdk.$VERSION.snupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+
+  github-release:
+    needs: [notes, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nupkg
+          path: pkg
+
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Sawabona.Sdk ${{ needs.notes.outputs.version }}
+          body_path: ${{ needs.notes.outputs.path }}
+          files: pkg/Sawabona.Sdk.${{ needs.notes.outputs.version }}.nupkg
+          draft: false
+          generate_release_notes: false
