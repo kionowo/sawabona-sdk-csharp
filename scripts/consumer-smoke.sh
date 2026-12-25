@@ -27,9 +27,22 @@ unset LD_LIBRARY_PATH DYLD_LIBRARY_PATH DYLD_FALLBACK_LIBRARY_PATH || true
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 
 cd "$work"
+# The feeds go through a nuget.config, not --source: Git Bash rewrites an
+# argument like https://api.nuget.org/... into a Windows path.
+feed_native=$feed
+if command -v cygpath >/dev/null 2>&1; then feed_native=$(cygpath -w "$feed"); fi
+cat > "$work/nuget.config" <<NUGETCONFIG
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="local" value="$feed_native" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+</configuration>
+NUGETCONFIG
 dotnet restore Consumer.csproj -p:SawabonaSdkVersion="$version" \
-  --packages "$work/packages" \
-  --source "$feed" --source https://api.nuget.org/v3/index.json
+  --packages "$work/packages" --configfile "$work/nuget.config"
 dotnet build Consumer.csproj -c Release --no-restore -p:SawabonaSdkVersion="$version" -o "$work/out"
 
 # The portable build copies every runtime's kernel; the host picks one.
